@@ -253,7 +253,6 @@ impl<ChainSpec: EthChainSpec<Header = Header> + BscHardforks + 'static> FullCons
         _receipt_root_bloom: Option<ReceiptRootBloom>,
     ) -> Result<(), ConsensusError> {
         let receipts = &result.receipts;
-        let requests = &result.requests;
         let chain_spec = &self.chain_spec;
 
         // Check if gas used matches the value set in header.
@@ -283,20 +282,18 @@ impl<ChainSpec: EthChainSpec<Header = Header> + BscHardforks + 'static> FullCons
             }
         }
 
-        // Validate that the header requests hash matches the calculated requests hash
+        // BSC repurposes `requestsHash` as an opaque block-source tag rather than an
+        // EIP-7685 commitment: since BEP-675, validators stamp MEV-built blocks with
+        // `(version, builder address)` while locally built blocks keep the empty
+        // requests hash. go-bsc's `Parlia.VerifyRequests` accepts any value and only
+        // enforces presence after Prague, so comparing the content against the hash
+        // of collected requests would reject canonical builder blocks.
         if chain_spec.is_prague_active_at_block_and_timestamp(
             block.header().number,
             block.header().timestamp,
-        ) {
-            let Some(header_requests_hash) = block.header().requests_hash else {
-                return Err(ConsensusError::RequestsHashMissing);
-            };
-            let requests_hash = requests.requests_hash();
-            if requests_hash != header_requests_hash {
-                return Err(ConsensusError::BodyRequestsHashDiff(
-                    GotExpected::new(requests_hash, header_requests_hash).into(),
-                ));
-            }
+        ) && block.header().requests_hash.is_none()
+        {
+            return Err(ConsensusError::RequestsHashMissing);
         }
         Ok(())
     }
